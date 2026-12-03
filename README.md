@@ -8,8 +8,9 @@ The map does not enter the price forecast.
 
 ![Left: simulated daily closes with the last 20 closes held out, ARIMA one-step forecasts and the previous close. Right: two logistic-map trajectories](docs/crypto-demo.png)
 
-In the simulated crypto example, ARIMA does slightly worse than repeating the
-last close. This is the last part of the output:
+The answer depends on how many closes you score. With the last 20 closes of the
+simulated crypto example, ARIMA does slightly worse than repeating the last
+close. This is the last part of the output:
 
 ```text
 One-step holdout: 2024-06-09 to 2024-06-28 (20 closes; model fitted once, before the holdout)
@@ -18,6 +19,24 @@ One-step holdout: 2024-06-09 to 2024-06-28 (20 closes; model fitted once, before
   Drift: MAE=571.57, RMSE=719.58
   MAE ratio, ARIMA / previous close: 1.068 (about 1.00 means no skill over repeating the last close)
 ```
+
+### More closes, different winner
+
+Below 1, ARIMA missed by less than repeating the last close. Above 1, it missed by more.
+This table shows that ratio for both simulated samples:
+
+| `--holdout` | 5 | 10 | 15 | 20 | 25 | 50 | 100 | 110 | 135 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Crypto sample | 1.305 | 1.149 | 1.023 | 1.068 | 0.934 | 0.818 | 0.843 | 0.847 | 2.243 |
+| Equity sample | 0.829 | 0.890 | 0.958 | 1.002 | 0.968 | 0.861 | 0.890 | 0.897 | 0.904 |
+
+- **Crypto sample:** ARIMA lost at every length from 1 to 20 and won at every length from 23 to 114.
+- **Equity sample:** ARIMA won at every length from 24 to 150. Below 24, it won at some lengths and lost at others.
+- **Why ARIMA can win here:** the samples have a pattern built in. Real prices may not.
+- **Why 2.243 is so bad:** that fit got stuck. Its MA term ended at 0.9996, next to its limit of 1.
+  The script prints a warning line when this happens.
+
+Measured on 3 December 2026 with Python 3.12 to 3.14, pandas 2.3.3 and statsmodels 0.15.0.
 
 ## Quick start
 
@@ -51,13 +70,21 @@ prices and the logistic-map values in the offline example are synthetic. Add
 
 ## Run on historical daily bars
 
-With the virtual environment active:
+**macOS / Linux**
 
 ```sh
-python crypto_prediction.py --ticker BTC-USD --start 2020-01-01 --end 2025-01-01 --holdout 20
-python crypto_prediction.py --asset equity --ticker AAPL --start 2020-01-01 --end 2025-01-01 --holdout 20
-python crypto_prediction.py --csv prices.csv --holdout 20
+.venv/bin/python crypto_prediction.py --ticker BTC-USD --start 2020-01-01 --end 2025-01-01 --holdout 20
+.venv/bin/python crypto_prediction.py --asset equity --ticker AAPL --start 2020-01-01 --end 2025-01-01 --holdout 20
 ```
+
+**Windows PowerShell**
+
+```powershell
+.\.venv\Scripts\python.exe crypto_prediction.py --ticker BTC-USD --start 2020-01-01 --end 2025-01-01 --holdout 20
+.\.venv\Scripts\python.exe crypto_prediction.py --asset equity --ticker AAPL --start 2020-01-01 --end 2025-01-01 --holdout 20
+```
+
+To use your own file, replace `--ticker`, `--start` and `--end` with `--csv prices.csv`.
 
 The ticker commands download **historical daily prices** from Yahoo Finance, not
 a live stream. The end date is exclusive and defaults to today. `--asset` picks
@@ -70,7 +97,8 @@ the market rules:
 | Downloaded prices | Not adjusted | Adjusted for splits and dividends |
 
 A CSV needs `Date`, `Open`, `High`, `Low`, and `Close` columns, ISO dates and one
-bar per day. Errors name the dates to fix. The script never fills gaps. With
+bar per day. A date may also have a time and a time zone (`Z`, `UTC` or an offset such
+as `+02:00`). Errors name the dates to fix. The script never fills gaps. With
 `--asset equity` it cannot tell a holiday from a day that was lost, so check long
 gaps yourself.
 
@@ -85,6 +113,7 @@ gaps yourself.
 | Previous close, Drift | Two naive guesses: the last close, and the last close plus the average daily change before the holdout. |
 | MAE, RMSE | Two ways to average the size of the misses. RMSE punishes big misses more. |
 | MAE ratio | ARIMA's MAE divided by the previous close's MAE. Below 1 means ARIMA missed by less; about 1 means it added nothing. |
+| Warning line | The fit did not converge, or its AR or MA term is 0.98 or more (or -0.98 or less), close to the limit of 1 or -1. Its forecasts may be poor. |
 
 Both simulated samples have built-in patterns: each day's change leans on the
 day before, and there is a small upward drift. Their scores only check that the
@@ -94,8 +123,16 @@ forecasting skill. Try `--holdout 100` on real data.
 
 ## Tests
 
+**macOS / Linux**
+
 ```sh
-python -m unittest discover -s tests -v
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+**Windows PowerShell**
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
 This script replaces the separate [equity version](https://github.com/0xmrpinheiro/chaos-theory-equity-dynamics).
