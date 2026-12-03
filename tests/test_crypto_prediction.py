@@ -523,7 +523,8 @@ class FitWarningTests(TestCase):
         code, out, err = run_main("--sample", "--holdout", "135")
         self.assertEqual(code, 0)
         self.assertRegex(out, r"MAE ratio, ARIMA / previous close: 2\.")
-        self.assertRegex(err, r"^Warning: the ARIMA fit on the closes before the holdout .*MA term of 0\.99.*\n$")
+        # On some systems the fit on all closes gives a second warning.
+        self.assertRegex(err, r"^Warning: the ARIMA fit on the closes before the holdout .*MA term of 0\.99")
         self.assertEqual(run_main("--sample", "--holdout", "20")[2], "")
 
 
