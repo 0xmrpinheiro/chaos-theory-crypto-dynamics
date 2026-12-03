@@ -438,6 +438,12 @@ class ExactOutputTests(TestCase):
         np.testing.assert_allclose(first, generate_chaos(0.41, 3.9, 45))
         np.testing.assert_allclose(second, generate_chaos(0.410001, 3.9, 45))
 
+    def test_a_holdout_of_one_close_shows_every_series(self):
+        _, lines = self.draw("--holdout", "1")
+        for label in ("Holdout closes", "Previous close (MAE 3)", "ARIMA one-step (MAE 4.3)"):
+            with self.subTest(label):
+                self.assertNotIn(lines[label].get_marker(), ("None", "", " ", None))
+
     def test_plots_never_open_a_window(self):
         matplotlib.use("svg")
         self.draw()
@@ -524,3 +530,27 @@ class DownloadTests(TestCase):
                 code, out, err = run_main("--ticker", "BTC-USD")
                 self.assertEqual((code, out), (2, ""))
                 self.assertIn(message, err.splitlines()[-1])
+
+
+@patch("crypto_prediction.ARIMA", FakeArima)
+class PlotPathTests(TestCase):
+    def test_the_printed_plot_path_is_the_file_that_was_written(self):
+        with TemporaryDirectory() as directory:
+            code, out, _ = run_main("--sample", "--plot", f"{directory}/noext")
+            self.assertEqual(code, 0)
+            self.assertIn(f"Plot: {Path(directory, 'noext.png')}\n", out)
+            self.assertEqual([path.name for path in Path(directory).iterdir()], ["noext.png"])
+            for name, written in [("dot.", "dot.png"), ("a.b.png", "a.b.png"), (".png", ".png.png")]:
+                with self.subTest(name), patch("crypto_prediction.save_plot") as save_plot:
+                    _, out, _ = run_main("--sample", "--plot", f"{directory}/{name}")
+                    self.assertEqual(save_plot.call_args.args[0], Path(directory, written))
+                    self.assertIn(f"Plot: {Path(directory, written)}\n", out)
+
+    def test_a_folder_or_an_empty_plot_path_is_rejected(self):
+        with TemporaryDirectory() as directory:
+            for text in ("", " ", directory, f"{directory}/new/"):
+                with self.subTest(text):
+                    code, out, err = run_main("--sample", "--plot", text)
+                    self.assertEqual((code, out), (2, ""))
+                    self.assertIn("is not a file name", err)
+            self.assertEqual(list(Path(directory).iterdir()), [])

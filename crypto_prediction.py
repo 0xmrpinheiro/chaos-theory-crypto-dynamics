@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import os
 import sys
 import warnings
 from collections.abc import Callable
@@ -311,9 +312,10 @@ def build_figure(close, forecast, trajectory, perturbed, score=None):
         price_ax.plot(days[:split], recent.iloc[:split], color="#2554a4", label="Training closes")
         price_ax.plot(days[split - 1:], recent.iloc[split - 1:], color="#2554a4", marker="o", markersize=3,
                       label="Holdout closes")
-        price_ax.plot(days[split:], score.previous_close, color="#6b6b6b", linestyle=":",
+        price_ax.plot(days[split:], score.previous_close, color="#6b6b6b", linestyle=":", marker="s", markersize=3,
                       label=f"Previous close (MAE {mae['Previous close']})")
-        price_ax.plot(days[split:], score.arima, color="#b84d16", label=f"ARIMA one-step (MAE {mae['ARIMA']})")
+        price_ax.plot(days[split:], score.arima, color="#b84d16", marker="^", markersize=3,
+                      label=f"ARIMA one-step (MAE {mae['ARIMA']})")
         price_ax.axvline(days[split - 1], color="#777777", alpha=0.65, linewidth=1, linestyle="--")
         price_ax.annotate("training ends", (days[split - 1], 0.02), xycoords=("data", "axes fraction"),
                           xytext=(-4, 0), textcoords="offset points", ha="right", fontsize=8, color="#555555")
@@ -339,6 +341,15 @@ def save_plot(path, *args):
     plt.close(figure)
 
 
+def plot_path(text):
+    """Return the file the plot will be written to; a name without a file type gets .png."""
+    path = Path(text)
+    if not text.strip() or text.endswith(("/", "\\")) or path.is_dir():
+        raise argparse.ArgumentTypeError(f"'{text}' is not a file name; use a name such as chart.png.")
+    has_type = os.path.splitext(path.name)[1].strip(".")
+    return path if has_type else path.with_name(path.name.rstrip(".") + ".png")
+
+
 def positive_int(text):
     value = int(text)
     if value < 1:
@@ -361,7 +372,7 @@ def main(argv=None):
     parser.add_argument("--atr-window", type=positive_int, default=14)
     parser.add_argument("--holdout", type=positive_int,
                         help="Score the last closes one step ahead against two naive baselines.")
-    parser.add_argument("--plot", type=Path, help="Write a PNG visualization.")
+    parser.add_argument("--plot", type=plot_path, help="Write a PNG visualization.")
     args = parser.parse_args(argv)
     if args.ticker is None and (args.start is not None or args.end is not None):
         parser.error("--start and --end only apply to --ticker.")
