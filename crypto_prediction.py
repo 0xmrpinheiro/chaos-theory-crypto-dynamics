@@ -180,10 +180,13 @@ def download_history(ticker, start, end, asset=ASSETS["crypto"]):
     from yfinance import download
 
     logging.getLogger("yfinance").addFilter(drop_delisting_guess)
-    frame = download(
-        ticker, start=start, end=end, interval="1d", auto_adjust=asset.auto_adjust,
-        progress=False, threads=False, multi_level_index=False,
-    )
+    try:
+        frame = download(
+            ticker, start=start, end=end, interval="1d", auto_adjust=asset.auto_adjust,
+            progress=False, threads=False, multi_level_index=False,
+        )
+    except Exception as error:
+        raise ValueError(" ".join(f"The download failed: {type(error).__name__}: {error}".split())) from error
     if frame is None or frame.empty:
         raise ValueError(f"No data was returned for {ticker}. Check the ticker, the dates and your network connection.")
     return clean_history(frame, asset)
