@@ -443,6 +443,8 @@ class ExactOutputTests(TestCase):
         for label in ("Holdout closes", "Previous close (MAE 3)", "ARIMA one-step (MAE 4.3)"):
             with self.subTest(label):
                 self.assertNotIn(lines[label].get_marker(), ("None", "", " ", None))
+        # The forecast marks only forecasts, so its line does not cover the points of the last close.
+        self.assertEqual(lines["ARIMA forecast"].get_markevery(), slice(1, None))
 
     def test_plots_never_open_a_window(self):
         matplotlib.use("svg")

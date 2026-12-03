@@ -312,15 +312,15 @@ def build_figure(close, forecast, trajectory, perturbed, score=None):
         price_ax.plot(days[:split], recent.iloc[:split], color="#2554a4", label="Training closes")
         price_ax.plot(days[split - 1:], recent.iloc[split - 1:], color="#2554a4", marker="o", markersize=3,
                       label="Holdout closes")
-        price_ax.plot(days[split:], score.previous_close, color="#6b6b6b", linestyle=":", marker="s", markersize=3,
-                      label=f"Previous close (MAE {mae['Previous close']})")
+        price_ax.plot(days[split:], score.previous_close, color="#6b6b6b", linestyle=":", marker="s", markersize=5,
+                      markerfacecolor="none", label=f"Previous close (MAE {mae['Previous close']})")
         price_ax.plot(days[split:], score.arima, color="#b84d16", marker="^", markersize=3,
                       label=f"ARIMA one-step (MAE {mae['ARIMA']})")
         price_ax.axvline(days[split - 1], color="#777777", alpha=0.65, linewidth=1, linestyle="--")
         price_ax.annotate("training ends", (days[split - 1], 0.02), xycoords=("data", "axes fraction"),
                           xytext=(-4, 0), textcoords="offset points", ha="right", fontsize=8, color="#555555")
     price_ax.plot(np.arange(len(forecast) + 1), np.r_[recent.iloc[-1], forecast],
-                  "o--", color="#b84d16", label="ARIMA forecast", markersize=4)
+                  "o--", color="#b84d16", label="ARIMA forecast", markersize=4, markevery=slice(1, None))
     price_ax.set(title="ARIMA on daily closes", xlabel="Observation relative to last close", ylabel="Price")
     price_ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.17), ncols=2, fontsize=8, frameon=False)
 
