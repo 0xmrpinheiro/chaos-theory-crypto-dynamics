@@ -1,14 +1,22 @@
 import logging
+import os
 import subprocess
 import sys
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+# One thread is faster for such small models. This must be set before NumPy loads.
+os.environ["OMP_NUM_THREADS"] = os.environ["OPENBLAS_NUM_THREADS"] = "1"
+
+import matplotlib
 import numpy as np
 import pandas as pd
+from matplotlib import pyplot as plt
 
 from crypto_prediction import (
     ASSETS,
@@ -21,11 +29,57 @@ from crypto_prediction import (
     evaluate_holdout,
     forecast_prices,
     generate_chaos,
+    main,
 )
 
 
 ROOT = Path(__file__).resolve().parents[1]
 EQUITY = ASSETS["equity"]
+
+
+class FakeArima:
+    """Stand in for the model with round numbers, so that printed results can be checked exactly."""
+
+    def __init__(self, values, order):
+        self.values = np.asarray(values)
+        self.mle_retvals, self.arparams, self.maparams = {"converged": True}, [0.1], [0.1]
+
+    def fit(self):
+        return self
+
+    def forecast(self, steps):
+        return self.values[-1] * (1 + 0.01 * np.arange(1, steps + 1))
+
+    def append(self, values, refit):
+        return FakeArima(np.r_[self.values, values], None)
+
+    def predict(self, start, end):
+        return 1.01 * self.values[start - 1:end]
+
+
+def simple_bars():
+    """Closes rise by 1 for 30 days, and then are 132, 130 and 127."""
+    close = np.r_[np.arange(100.0, 130.0), 132, 130, 127]
+    return pd.DataFrame({"Open": close, "High": close + 1, "Low": close - 1, "Close": close},
+                        index=pd.date_range("2024-01-01", periods=33, name="Date"))
+
+
+def run_main(*arguments):
+    """Return the exit code, standard output and standard error of the command."""
+    out, err, code = StringIO(), StringIO(), 0
+    with redirect_stdout(out), redirect_stderr(err):
+        try:
+            main(list(arguments))
+        except SystemExit as stop:
+            code = stop.code
+    return code, out.getvalue(), err.getvalue()
+
+
+def run_csv(bars, *arguments):
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "prices.csv"
+        bars.to_csv(path)
+        return run_main("--csv", str(path), *arguments)
 
 
 class PriceBaselineTests(TestCase):
@@ -59,6 +113,9 @@ class PriceBaselineTests(TestCase):
         bars = equity_sample().iloc[:2]
         bars.index = ["2024-01-02T00:00:00+09:00", "2024-01-03T00:00:00-05:00"]
         self.assertEqual(clean_history(bars, EQUITY).index.strftime("%d").tolist(), ["02", "03"])
+        bars.index = ["2024-01-02T00:00:00Z", "2024-01-03"]
+        pd.testing.assert_index_equal(
+            clean_history(bars, EQUITY).index, pd.DatetimeIndex(["2024-01-02", "2024-01-03"], name="Date"))
         bars.index = ["2024-01-02T00:00:00+09:00", "2024-01-02T00:00:00-05:00"]
         self.assertEqual(clean_history(bars).index.strftime("%d").tolist(), ["01", "02"])
         zoned = equity_sample().iloc[:2].tz_localize("Asia/Tokyo")
@@ -81,6 +138,8 @@ class PriceBaselineTests(TestCase):
         day = pd.Timestamp("2024-01-06")
         negative = bars.copy()
         negative.loc[day, "Low"] = -1
+        zero = bars.copy()
+        zero.loc[day, "Low"] = 0
         outside = bars.copy()
         outside.loc[day, "Open"] = outside.loc[day, "High"] * 2
         ambiguous = bars.copy()
@@ -89,6 +148,7 @@ class PriceBaselineTests(TestCase):
             ("missing: 2024-01-06", bars.drop(day)),
             ("repeated: 2024-01-06", pd.concat([bars, bars.loc[[day]]])),
             ("positive and finite; check 2024-01-06", negative),
+            ("positive and finite; check 2024-01-06", zero),
             ("bound its open and close; check 2024-01-06", outside),
             ("could not read '03/04/2024'", ambiguous),
         ]:
@@ -149,7 +209,7 @@ class PriceBaselineTests(TestCase):
                 result = evaluate_holdout(ASSETS[name].sample()["Close"], 20)
                 np.testing.assert_allclose(result.arima[:3], first, rtol=5e-4)
                 np.testing.assert_allclose(result.arima[-1], last, rtol=5e-4)
-                self.assertAlmostEqual(result.mae_ratio(), ratio, delta=0.02)
+                self.assertAlmostEqual(result.mae_ratio(), ratio, delta=0.002)
 
     def test_holdout_baselines_use_only_earlier_closes(self):
         for name, asset in ASSETS.items():
@@ -205,8 +265,6 @@ class PriceBaselineTests(TestCase):
         self.assertGreater(np.max(np.abs(x - y)), 0.02)
 
     def test_figure_draws_the_holdout_only_when_there_is_one(self):
-        from matplotlib import pyplot as plt
-
         close = crypto_sample()["Close"]
         curves = (close, forecast_prices(close), generate_chaos(0.41, 3.9, 45), generate_chaos(0.410001, 3.9, 45))
         for length in (None, 20, 100):
@@ -228,7 +286,10 @@ class PriceBaselineTests(TestCase):
     def test_offline_demo_writes_plot_and_labels_independent_outputs(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "crypto-demo.png"
-            result = self.run_cli("--sample", "--holdout", "20", "--plot", str(path))
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "crypto_prediction.py"), "--sample", "--holdout", "20", "--plot", str(path)],
+                cwd=ROOT, capture_output=True, text=True, timeout=60, check=True,
+            ).stdout
             self.assertTrue(path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertIn("synthetic OHLC sample (not Bitcoin market data)", result)
         self.assertIn("ARIMA(1, 1, 1) forecast", result)
@@ -239,50 +300,138 @@ class PriceBaselineTests(TestCase):
         self.assertNotIn("Trading Instruction", result)
 
     def test_equity_demo_uses_the_equity_preset(self):
-        result = self.run_cli("--asset", "equity", "--sample", "--holdout", "20")
+        code, result, _ = run_main("--asset", "equity", "--sample", "--holdout", "20")
+        self.assertEqual(code, 0)
         self.assertIn("synthetic OHLC sample (not market data)", result)
         self.assertIn("Bars: 180 (2024-01-02 to 2024-09-09)", result)
         self.assertIn("One-step holdout: 2024-08-13 to 2024-09-09", result)
         self.assertIn("MAE ratio", result)
 
     def test_equity_csv_accepts_weekday_bars(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "prices.csv"
-            equity_sample().to_csv(path)
-            result = self.run_cli("--asset", "equity", "--csv", str(path), "--holdout", "20")
-            rejected = self.start_cli("--csv", str(path))
+        code, result, _ = run_csv(equity_sample(), "--asset", "equity", "--holdout", "20")
+        self.assertEqual(code, 0)
         self.assertIn("One-step holdout: 2024-08-13 to 2024-09-09", result)
-        self.assertEqual(rejected.returncode, 2)
-        self.assertIn("For stocks, use --asset equity", rejected.stderr)
+        code, _, err = run_csv(equity_sample())
+        self.assertEqual(code, 2)
+        self.assertIn("For stocks, use --asset equity", err)
 
     def test_cli_rejects_options_it_would_otherwise_ignore(self):
         for arguments, message in [
             (["--ticker="], "Supply a single ticker such as BTC-USD"),
             (["--asset", "equity", "--ticker="], "Supply a single ticker such as AAPL"),
+            (["--ticker", "BTC-USD", "--start", "2021-01-01", "--end", "2021-01-01"], "--end must be after --start"),
+            (["--ticker", "BTC-USD", "--start", "2021-01-02", "--end", "2021-01-01"], "--end must be after --start"),
             (["--start", "2021-01-01"], "only apply to --ticker"),
             (["--sample", "--start", "2021-01-01"], "only apply to --ticker"),
             (["--csv", "prices.csv", "--end", "2021-01-01"], "only apply to --ticker"),
         ]:
             with self.subTest(arguments):
-                result = self.start_cli(*arguments)
-                self.assertEqual(result.returncode, 2)
-                self.assertIn(message, result.stderr)
+                code, _, err = run_main(*arguments)
+                self.assertEqual(code, 2)
+                self.assertIn(message, err)
 
     def test_csv_uses_the_supplied_input(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "prices.csv"
-            crypto_sample().to_csv(path)
-            result = self.run_cli("--csv", str(path), "--holdout", "20")
+        code, result, _ = run_csv(crypto_sample(), "--holdout", "20")
+        self.assertEqual(code, 0)
         self.assertIn("Source: CSV", result)
         self.assertIn("One-step holdout: 2024-06-09 to 2024-06-28", result)
 
-    def run_cli(self, *arguments):
-        result = self.start_cli(*arguments)
-        result.check_returncode()
-        return result.stdout
+    def test_ticker_options_reach_the_download(self):
+        for name, adjusted in [("crypto", False), ("equity", True)]:
+            asset = ASSETS[name]
+            for options, start, end in [
+                ([], date(2020, 1, 1), asset.today()),
+                (["--start", "2023-05-06"], date(2023, 5, 6), asset.today()),
+                (["--end", "2023-05-06"], date(2020, 1, 1), date(2023, 5, 6)),
+            ]:
+                with self.subTest(name, options=options), patch("crypto_prediction.ARIMA", FakeArima), \
+                        patch("yfinance.download", return_value=asset.sample()) as download:
+                    code, result, _ = run_main("--asset", name, "--ticker", " aapl ", *options)
+                    self.assertEqual(code, 0)
+                    download.assert_called_once_with(
+                        "AAPL", start=start, end=end, interval="1d", auto_adjust=adjusted,
+                        progress=False, threads=False, multi_level_index=False,
+                    )
+                    self.assertIn(f"Source: Yahoo Finance {asset.bar_label} (AAPL)\n", result)
 
-    def start_cli(self, *arguments):
-        return subprocess.run(
-            [sys.executable, str(ROOT / "crypto_prediction.py"), *arguments], cwd=ROOT,
-            capture_output=True, text=True, timeout=60,
-        )
+
+@patch("crypto_prediction.ARIMA", FakeArima)
+class ExactOutputTests(TestCase):
+    """With FakeArima, every number below can be worked out by hand from simple_bars()."""
+
+    def test_options_print_these_exact_numbers(self):
+        for name, suffix, lines in [
+            ("crypto", " UTC", [
+                "Recent ATR (4 bars; simple mean): 3.25 (2.56% of last close)",
+                "ARIMA(1, 1, 1) forecast for 2 daily observations after the last bar:",
+                "  128.27, 129.54",
+                "Independent logistic map (unitless, not a price forecast); first five values:",
+                "  0.4100, 0.9434, 0.2082, 0.6430, 0.8953",
+                "One-step holdout: 2024-01-31 to 2024-02-02 (3 closes; model fitted once, before the holdout)",
+                "  ARIMA: MAE=3.11, RMSE=3.29",
+                "  Previous close: MAE=2.67, RMSE=2.71",
+                "  Drift: MAE=3.00, RMSE=3.11",
+            ]),
+            ("equity", "", [
+                "Recent ATR (4 bars; simple mean): 3.2500 (2.56% of last close)",
+                "ARIMA(1, 1, 1) forecast for 2 daily observations after the last bar:",
+                "  128.2700, 129.5400",
+                "Independent logistic map (unitless, not a price forecast); first five values:",
+                "  0.4100, 0.9434, 0.2082, 0.6430, 0.8953",
+                "One-step holdout: 2024-01-31 to 2024-02-02 (3 closes; model fitted once, before the holdout)",
+                "  ARIMA: MAE=3.1100, RMSE=3.2882",
+                "  Previous close: MAE=2.6667, RMSE=2.7080",
+                "  Drift: MAE=3.0000, RMSE=3.1091",
+            ]),
+        ]:
+            with self.subTest(name):
+                code, out, err = run_csv(
+                    simple_bars(), "--asset", name, "--steps", "2", "--atr-window", "4", "--holdout", "3")
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(out.splitlines()[1:], [
+                    f"Bars: 33 (2024-01-01 to 2024-02-02{suffix})", *lines,
+                    "  MAE ratio, ARIMA / previous close: 1.166 (about 1.00 means no skill over repeating the last close)",
+                ])
+
+    def test_flat_closes_have_no_ratio(self):
+        code, out, _ = run_csv(simple_bars().assign(Open=42, High=42, Low=42, Close=42), "--holdout", "3")
+        self.assertEqual(code, 0)
+        self.assertIn("  42.00, 42.00, 42.00, 42.00, 42.00\n", out)
+        self.assertIn("  MAE ratio, ARIMA / previous close: n/a (the previous close was never wrong)\n", out)
+
+    def draw(self, *arguments):
+        """Return the figure that main() drew, with the labelled lines of its left chart."""
+        with TemporaryDirectory() as directory, patch("matplotlib.pyplot.close"):
+            path = Path(directory) / "new" / "chart.png"
+            code, out, err = run_csv(simple_bars(), *arguments, "--plot", str(path))
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn(f"Plot: {path}\n", out)
+            self.assertTrue(path.read_bytes().startswith(b"\x89PNG"))
+        figure = plt.gcf()
+        self.addCleanup(plt.close, figure)
+        return figure, {line.get_label(): line for line in figure.axes[0].lines}
+
+    def test_chart_shows_each_series_where_it_belongs(self):
+        figure, lines = self.draw("--steps", "2", "--holdout", "3")
+        for label, days, values in [
+            ("Training closes", range(-32, -2), range(100, 130)),
+            ("Holdout closes", [-3, -2, -1, 0], [129, 132, 130, 127]),
+            ("Previous close (MAE 2.6667)", [-2, -1, 0], [129, 132, 130]),
+            ("ARIMA one-step (MAE 3.11)", [-2, -1, 0], [130.29, 133.32, 131.3]),
+            ("ARIMA forecast", [0, 1, 2], [127, 128.27, 129.54]),
+        ]:
+            with self.subTest(label):
+                np.testing.assert_array_equal(lines[label].get_xdata(), days)
+                np.testing.assert_allclose(lines[label].get_ydata(), values)
+        vertical = [line.get_xdata()[0] for line in figure.axes[0].lines if line.get_label().startswith("_")]
+        self.assertEqual(vertical, [0, -3])
+        self.assertEqual([(text.get_text(), text.xy[0]) for text in figure.axes[0].texts], [("training ends", -3)])
+        # The two logistic maps, from their own starting points.
+        first, second = (line.get_ydata() for line in figure.axes[1].lines)
+        np.testing.assert_allclose(first, generate_chaos(0.41, 3.9, 45))
+        np.testing.assert_allclose(second, generate_chaos(0.410001, 3.9, 45))
+
+    def test_plots_never_open_a_window(self):
+        matplotlib.use("svg")
+        self.draw()
+        self.assertEqual(matplotlib.get_backend().lower(), "agg")
