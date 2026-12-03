@@ -401,10 +401,17 @@ class ExactOutputTests(TestCase):
                 ])
 
     def test_flat_closes_have_no_ratio(self):
+        no_ratio = "  MAE ratio, ARIMA / previous close: n/a (the previous close was never wrong)\n"
         code, out, _ = run_csv(simple_bars().assign(Open=42, High=42, Low=42, Close=42), "--holdout", "3")
         self.assertEqual(code, 0)
         self.assertIn("  42.00, 42.00, 42.00, 42.00, 42.00\n", out)
-        self.assertIn("  MAE ratio, ARIMA / previous close: n/a (the previous close was never wrong)\n", out)
+        self.assertIn(no_ratio, out)
+        # Only the last closes are flat, so ARIMA is wrong and the previous close is not.
+        bars = simple_bars()
+        bars.iloc[-3:] = bars.iloc[-4]
+        _, out, _ = run_csv(bars, "--holdout", "3")
+        self.assertIn("  ARIMA: MAE=1.29, RMSE=1.29\n  Previous close: MAE=0.00, RMSE=0.00\n", out)
+        self.assertIn(no_ratio, out)
 
     def draw(self, *arguments):
         """Return the figure that main() drew, with the labelled lines of its left chart."""
