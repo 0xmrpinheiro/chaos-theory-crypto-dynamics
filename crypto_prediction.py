@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -18,6 +19,7 @@ MIN_MODEL_ROWS = 30
 DEFAULT_START = date(2020, 1, 1)
 # Adjusted prices carry rounding noise, so a high can sit a hair below the close.
 BOUND_TOLERANCE = 1e-6
+ROW_LENGTH_HELP = "A CSV row has more values than the header; use commas only between columns."
 
 
 def crypto_sample():
@@ -94,12 +96,11 @@ ASSETS = {
 
 def parse_days(index, asset):
     """Read ISO dates as one calendar day per bar, under the asset's rule for time zones."""
+    written = pd.Index(index.astype(str)).str.replace(r"\s*UTC$", "", regex=True)
     if asset.utc_days:
-        return pd.to_datetime(index, format="ISO8601", errors="coerce", utc=True).normalize().tz_localize(None)
+        return pd.to_datetime(written, format="ISO8601", errors="coerce", utc=True).normalize().tz_localize(None)
     # Drop any UTC offset, which may differ from row to row.
-    written = pd.Index(index.astype(str)).str.replace(
-        r"^(\d{4}-\d\d-\d\d[T ].*?)(?:Z|[+-]\d\d(?::?\d\d)?)$", r"\1", regex=True,
-    )
+    written = written.str.replace(r"^(\d{4}-\d\d-\d\d[T ].*?)(?:Z|[+-]\d\d(?::?\d\d)?)$", r"\1", regex=True)
     return pd.to_datetime(written, format="ISO8601", errors="coerce").normalize()
 
 
@@ -141,8 +142,25 @@ def clean_history(frame, asset=ASSETS["crypto"]):
     return bars
 
 
+def read_table(path):
+    """Read a comma-separated file with every digit; a comma at the end of a row is allowed."""
+    with warnings.catch_warnings(record=True, action="ignore") as extra_values:
+        warnings.simplefilter("always", pd.errors.ParserWarning)
+        try:
+            table = pd.read_csv(path, index_col=False, float_precision="round_trip")
+        except pd.errors.ParserError as error:
+            raise ValueError(f"{ROW_LENGTH_HELP} ({' '.join(str(error).split())})") from error
+    header = str(table.columns[0])
+    for separator, name in [(";", "semicolons"), ("\t", "tabs"), ("|", "vertical bars")]:
+        if len(table.columns) == 1 and separator in header:
+            raise ValueError(f"The CSV separates its columns with {name}; use commas.")
+    if extra_values:
+        raise ValueError(ROW_LENGTH_HELP)
+    return table
+
+
 def read_prices(path):
-    table = pd.read_csv(path)
+    table = read_table(path)
     if "Date" not in table.columns:
         raise ValueError("Missing columns: Date.")
     return table.set_index("Date")

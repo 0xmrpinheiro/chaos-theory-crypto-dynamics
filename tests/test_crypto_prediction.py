@@ -30,6 +30,7 @@ from crypto_prediction import (
     forecast_prices,
     generate_chaos,
     main,
+    read_prices,
 )
 
 
@@ -118,6 +119,10 @@ class PriceBaselineTests(TestCase):
             clean_history(bars, EQUITY).index, pd.DatetimeIndex(["2024-01-02", "2024-01-03"], name="Date"))
         bars.index = ["2024-01-02T00:00:00+09:00", "2024-01-02T00:00:00-05:00"]
         self.assertEqual(clean_history(bars).index.strftime("%d").tolist(), ["01", "02"])
+        for written in (["2024-01-02 00:00:00 UTC", "2024-01-03 23:59 UTC"], ["2024-01-02 UTC", "2024-01-03 UTC"]):
+            bars.index = written
+            for asset in ASSETS.values():
+                self.assertEqual(clean_history(bars, asset).index.strftime("%d").tolist(), ["02", "03"])
         zoned = equity_sample().iloc[:2].tz_localize("Asia/Tokyo")
         self.assertEqual(clean_history(zoned, EQUITY).index.strftime("%d").tolist(), ["02", "03"])
 
@@ -435,3 +440,35 @@ class ExactOutputTests(TestCase):
         matplotlib.use("svg")
         self.draw()
         self.assertEqual(matplotlib.get_backend().lower(), "agg")
+
+
+class CsvFormatTests(TestCase):
+    def read(self, text):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "prices.csv"
+            path.write_text(text)
+            return read_prices(path)
+
+    def test_saved_prices_reload_with_every_digit(self):
+        for name, asset in ASSETS.items():
+            with self.subTest(name):
+                bars = asset.sample()
+                reloaded = clean_history(self.read(bars.to_csv()), asset)
+                pd.testing.assert_frame_equal(reloaded, bars, check_exact=True, check_freq=False)
+
+    def test_a_comma_at_the_end_of_each_row_does_not_shift_columns(self):
+        bars = simple_bars()
+        header, *rows = bars.to_csv(lineterminator="\n").splitlines()
+        reloaded = clean_history(self.read("\n".join([header, *(row + "," for row in rows)])))
+        pd.testing.assert_frame_equal(reloaded, bars, check_freq=False)
+
+    def test_an_extra_value_is_an_error_and_not_dropped(self):
+        for rows in ("2024-01-01,1,2,1,1,234.5", "2024-01-01,1,2,1,1\n2024-01-02,1,2,1,1,234.5"):
+            with self.subTest(rows), self.assertRaisesRegex(ValueError, "more values than the header"):
+                self.read(f"Date,Open,High,Low,Close\n{rows}\n")
+
+    def test_another_separator_is_named(self):
+        for separator, name in [(";", "semicolons"), ("\t", "tabs"), ("|", "vertical bars")]:
+            for close in ("1.5", "1,5"):
+                with self.subTest(name, close=close), self.assertRaisesRegex(ValueError, f"columns with {name}"):
+                    self.read(separator.join(["Date", "Close"]) + f"\n2024-01-01{separator}{close}\n")
