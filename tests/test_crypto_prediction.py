@@ -2,6 +2,7 @@ import logging
 import os
 import subprocess
 import sys
+import warnings
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
 from io import StringIO
@@ -17,6 +18,7 @@ import matplotlib
 import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 from crypto_prediction import (
     ASSETS,
@@ -472,3 +474,39 @@ class CsvFormatTests(TestCase):
             for close in ("1.5", "1,5"):
                 with self.subTest(name, close=close), self.assertRaisesRegex(ValueError, f"columns with {name}"):
                     self.read(separator.join(["Date", "Close"]) + f"\n2024-01-01{separator}{close}\n")
+
+
+class FitWarningTests(TestCase):
+    def run_with_fit(self, converged=True, ar=0.1, ma=0.1):
+        class Fit(FakeArima):
+            def fit(self):
+                self.mle_retvals, self.arparams, self.maparams = {"converged": converged}, [ar], [ma]
+                if not converged:
+                    warnings.warn("Maximum Likelihood optimization failed to converge.", ConvergenceWarning)
+                return self
+
+        with patch("crypto_prediction.ARIMA", Fit), warnings.catch_warnings():
+            warnings.simplefilter("always")
+            code, _, err = run_csv(simple_bars())
+        self.assertEqual(code, 0)
+        return err
+
+    def test_an_unreliable_fit_prints_one_clear_line(self):
+        for fit, problem in [
+            ({"converged": False}, "did not converge"),
+            ({"ma": 0.98}, "has an MA term of 0.9800, close to the limit of 1 or -1"),
+            ({"ar": -0.9996}, "has an AR term of -0.9996, close to the limit of 1 or -1"),
+            ({"converged": False, "ma": -1.0},
+             "did not converge and has an MA term of -1.0000, close to the limit of 1 or -1"),
+        ]:
+            with self.subTest(fit):
+                self.assertEqual(
+                    self.run_with_fit(**fit), f"Warning: the ARIMA fit on all closes {problem}; its forecasts may be poor.\n")
+        self.assertEqual(self.run_with_fit(ar=-0.979, ma=0.979), "")
+
+    def test_the_sample_shows_the_warning_when_its_fit_is_stuck(self):
+        code, out, err = run_main("--sample", "--holdout", "135")
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"MAE ratio, ARIMA / previous close: 2\.")
+        self.assertRegex(err, r"^Warning: the ARIMA fit on the closes before the holdout .*MA term of 0\.99.*\n$")
+        self.assertEqual(run_main("--sample", "--holdout", "20")[2], "")

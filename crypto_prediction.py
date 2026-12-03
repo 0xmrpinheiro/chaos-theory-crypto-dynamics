@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import sys
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -10,12 +11,15 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tsa.arima.model import ARIMA
 
 
 OHLC = ["Open", "High", "Low", "Close"]
 ARIMA_ORDER = (1, 1, 1)
 MIN_MODEL_ROWS = 30
+# An AR or MA term must stay between -1 and 1; a fit that ends this close to a limit is often poor.
+NEAR_LIMIT = 0.98
 DEFAULT_START = date(2020, 1, 1)
 # Adjusted prices carry rounding noise, so a high can sit a hair below the close.
 BOUND_TOLERANCE = 1e-6
@@ -209,6 +213,21 @@ def calculate_atr(bars, window=14):
     return float(ranges.iloc[-window:].mean())
 
 
+def fit_arima(values, fitted_on):
+    """Fit the model, and print one line when the fit looks unreliable."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        fitted = ARIMA(values, order=ARIMA_ORDER).fit()
+    problems = [] if fitted.mle_retvals["converged"] else ["did not converge"]
+    for name, terms in [("AR", fitted.arparams), ("MA", fitted.maparams)]:
+        problems += [f"has an {name} term of {term:.4f}, close to the limit of 1 or -1"
+                     for term in terms if abs(term) >= NEAR_LIMIT]
+    if problems:
+        print(f"Warning: the ARIMA fit on {fitted_on} {' and '.join(problems)}; its forecasts may be poor.",
+              file=sys.stderr)
+    return fitted
+
+
 def forecast_prices(close, steps=5):
     if len(close) < MIN_MODEL_ROWS or steps < 1:
         raise ValueError(f"ARIMA needs at least {MIN_MODEL_ROWS} closes and a positive horizon.")
@@ -217,8 +236,8 @@ def forecast_prices(close, steps=5):
     if np.all(values == scale):
         return np.full(steps, scale)
     # Fit on price levels in units of the last available close for numerical scaling.
-    model = ARIMA(values / scale, order=ARIMA_ORDER).fit()
-    return np.asarray(model.forecast(steps=steps)) * scale
+    fitted = fit_arima(values / scale, "all closes")
+    return np.asarray(fitted.forecast(steps=steps)) * scale
 
 
 @dataclass(frozen=True)
@@ -256,7 +275,7 @@ def evaluate_holdout(close, length):
     if np.all(train == scale):
         arima = previous_close.copy()
     else:
-        fitted = ARIMA(train / scale, order=ARIMA_ORDER).fit()
+        fitted = fit_arima(train / scale, "the closes before the holdout")
         extended = fitted.append(actual / scale, refit=False)
         arima = np.asarray(extended.predict(start=len(train), end=len(values) - 1)) * scale
     return HoldoutResult(
