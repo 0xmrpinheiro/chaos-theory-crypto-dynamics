@@ -1,15 +1,46 @@
-# Chaos Theory & Crypto Dynamics
+# ARIMA vs. Naive Baselines on Daily Prices
 
-A Python experiment that fits **ARIMA to daily crypto closes** and illustrates
-sensitive dependence on initial conditions with a **separate logistic map**.
-Try the offline example first, then use your own CSV or download historical
-`BTC-USD` bars. The logistic map does not enter the price forecast.
+**Can a standard forecasting model beat "tomorrow's price = today's price"?**
+This small Python lesson fits an ARIMA(1,1,1) model to daily closing prices and
+scores it against two simple guesses. It works for crypto and for stocks. A
+**separate logistic map** shows how a tiny change at the start can grow large.
+The map does not enter the price forecast.
 
-![Offline chart showing an ARIMA forecast on simulated daily closes and two independent logistic-map trajectories](docs/crypto-demo.png)
+![Left: simulated daily closes with the last 20 closes held out, ARIMA one-step forecasts and the previous close. Right: two logistic-map trajectories](docs/crypto-demo.png)
+
+The answer depends on how many closes you score. With the last 20 closes of the
+simulated crypto example, ARIMA does slightly worse than repeating the last
+close. This is the last part of the output:
+
+```text
+One-step holdout: 2024-06-09 to 2024-06-28 (20 closes; model fitted once, before the holdout)
+  ARIMA: MAE=614.84, RMSE=738.06
+  Previous close: MAE=575.69, RMSE=722.75
+  Drift: MAE=571.57, RMSE=719.58
+  MAE ratio, ARIMA / previous close: 1.068 (about 1.00 means no skill over repeating the last close)
+```
+
+### More closes, different winner
+
+Below 1, ARIMA missed by less than repeating the last close. Above 1, it missed by more.
+This table shows that ratio for both simulated samples:
+
+| `--holdout` | 5 | 10 | 15 | 20 | 25 | 50 | 100 | 110 | 135 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Crypto sample | 1.305 | 1.149 | 1.023 | 1.068 | 0.934 | 0.818 | 0.843 | 0.847 | 2.243 |
+| Equity sample | 0.829 | 0.890 | 0.958 | 1.002 | 0.968 | 0.861 | 0.890 | 0.897 | 0.904 |
+
+- **Crypto sample:** ARIMA lost at every length from 1 to 20 and won at every length from 23 to 114.
+- **Equity sample:** ARIMA won at every length from 24 to 150. Below 24, it won at some lengths and lost at others.
+- **Why ARIMA can win here:** the samples have a pattern built in. Real prices may not.
+- **Why 2.243 is so bad:** that fit got stuck. Its MA term ended at 0.9996, next to its limit of 1.
+  The script prints a warning line when this happens.
+
+Measured on 3 December 2026 with Python 3.12 to 3.14, pandas 2.3.3 and statsmodels 0.15.0.
 
 ## Quick start
 
-Use **Python 3.12**. Installing dependencies requires internet access; the
+Use **Python 3.12, 3.13 or 3.14** (the commands below use 3.12). Installing dependencies requires internet access; the
 synthetic example and tests run locally afterward.
 
 ```sh
@@ -34,22 +65,42 @@ py -3.12 -m venv .venv
 ```
 
 Open `crypto-demo.png` to see the two experiments side by side. Both the input
-prices and the logistic-map values in the offline example are synthetic.
+prices and the logistic-map values in the offline example are synthetic. Add
+`--asset equity` for a simulated stock instead.
 
 ## Run on historical daily bars
 
-With the virtual environment active:
+**macOS / Linux**
 
 ```sh
-python crypto_prediction.py --ticker BTC-USD --start 2020-01-01 --end 2025-01-01 --holdout 20
-python crypto_prediction.py --csv prices.csv --holdout 20
+.venv/bin/python crypto_prediction.py --ticker BTC-USD --start 2020-01-01 --end 2025-01-01 --holdout 20
+.venv/bin/python crypto_prediction.py --asset equity --ticker AAPL --start 2020-01-01 --end 2025-01-01 --holdout 20
 ```
 
-The ticker command downloads **historical daily OHLC**, not a real-time stream.
-The end date is exclusive; the default excludes the current UTC day. For a
-repeatable input, use a fixed CSV with `Date`, `Open`, `High`, `Low`, and `Close`
-columns. Use ISO dates and one bar per consecutive UTC day, including weekends.
-The script checks for duplicates, missing days, and invalid prices.
+**Windows PowerShell**
+
+```powershell
+.\.venv\Scripts\python.exe crypto_prediction.py --ticker BTC-USD --start 2020-01-01 --end 2025-01-01 --holdout 20
+.\.venv\Scripts\python.exe crypto_prediction.py --asset equity --ticker AAPL --start 2020-01-01 --end 2025-01-01 --holdout 20
+```
+
+To use your own file, replace `--ticker`, `--start` and `--end` with `--csv prices.csv`.
+
+The ticker commands download **historical daily prices** from Yahoo Finance, not
+a live stream. The end date is exclusive and defaults to today. `--asset` picks
+the market rules:
+
+| | `--asset crypto` (default) | `--asset equity` |
+| --- | --- | --- |
+| Days | Every UTC day; a missing day is an error | Weekends and holidays may be missing |
+| Date of a bar | The UTC day | The date as written |
+| Downloaded prices | Not adjusted | Adjusted for splits and dividends |
+
+A CSV needs `Date`, `Open`, `High`, `Low`, and `Close` columns, ISO dates and one
+bar per day. A date may also have a time and a time zone (`Z`, `UTC` or an offset such
+as `+02:00`). Errors name the dates to fix. The script never fills gaps. With
+`--asset equity` it cannot tell a holiday from a day that was lost, so check long
+gaps yourself.
 
 ## What the outputs mean
 
@@ -57,21 +108,35 @@ The script checks for duplicates, missing days, and invalid prices.
 | --- | --- |
 | Recent ATR | A simple average of the latest 14 true ranges by default. It includes both gaps from the previous close, and the first bar uses only high minus low. The output also shows ATR as a percentage of the final close. |
 | ARIMA forecast | ARIMA(1,1,1) fits closing prices only, scaled by the final available close and converted back to price units. The forecast starts after the last input bar. A flat series returns a flat forecast. |
-| Logistic map | Two unitless trajectories with nearby starting points. The sequence neither predicts prices nor demonstrates that Bitcoin prices are chaotic. |
-| Optional holdout | Fit on the prefix, then forecast the entire holdout from that single origin. Compare MAE and RMSE against predicting the last training close at every step. The separate forward forecast uses all supplied closes. |
+| Logistic map | Two unitless trajectories with nearby starting points. The sequence neither predicts prices nor shows that prices are chaotic. |
+| Optional holdout | The model is fitted once, on the closes before the holdout. It then forecasts each holdout close one step ahead, using the real closes up to the day before. The plot draws these forecasts. The separate forward forecast uses all supplied closes. |
+| Previous close, Drift | Two naive guesses: the last close, and the last close plus the average daily change before the holdout. |
+| MAE, RMSE | Two ways to average the size of the misses. RMSE punishes big misses more. |
+| MAE ratio | ARIMA's MAE divided by the previous close's MAE. Below 1 means ARIMA missed by less; about 1 means it added nothing. |
+| Warning line | The fit did not converge, or its AR or MA term is 0.98 or more (or -0.98 or less), close to the limit of 1 or -1. Its forecasts may be poor. |
 
-This is an educational experiment, not a trading system. A single holdout is
-not evidence of repeatable forecasting skill; synthetic scores are only a check
-of the workflow. The script does not issue trading instructions.
+Both simulated samples have built-in patterns: each day's change leans on the
+day before, and there is a small upward drift. Their scores only check that the
+script works. This is an educational experiment, not a trading system. A holdout
+of 20 closes is a small sample, so its ratio is noisy and is not evidence of
+forecasting skill. Try `--holdout 100` on real data.
 
 ## Tests
 
+**macOS / Linux**
+
 ```sh
-python -m unittest discover -s tests -v
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
-The companion [equity chaos experiment](https://github.com/0xmrpinheiro/chaos-theory-equity-dynamics)
-uses the same comparison on equity data. For a separate example of event
+**Windows PowerShell**
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+This script replaces the separate [equity version](https://github.com/0xmrpinheiro/chaos-theory-equity-dynamics).
+For a separate example of event
 streaming rather than historical forecasting, see the [Crypto WebSocket Ingestion Pipeline](https://github.com/0xmrpinheiro/crypto-websocket-ingestion-pipeline).
 
 Licensed under [GPL-3.0](LICENSE).
