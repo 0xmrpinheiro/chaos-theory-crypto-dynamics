@@ -7,6 +7,7 @@ on:
   schedule:
     # Every Monday at 06:00 UTC.
     - cron: '0 6 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -87,9 +88,9 @@ jobs:
       - name: Check the dependencies users install for known vulnerabilities
         run: pip-audit -r requirements.txt
 
-  # Downloads real daily bars from Yahoo Finance. Only on the weekly schedule, and never blocks.
+  # Downloads real daily bars from Yahoo Finance. Only on the weekly schedule or a manual run, and never blocks.
   live-yahoo:
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10

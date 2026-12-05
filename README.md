@@ -71,6 +71,8 @@ cd chaos-theory-crypto-dynamics
 
 **macOS / Linux**
 
+On Debian or Ubuntu with the system Python, install `python3.12-venv` first.
+
 ```sh
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
@@ -110,8 +112,8 @@ Plot: crypto-demo.png
 ```
 
 The last digits can differ a little on other systems. For example, Python 3.11
-installs older NumPy and SciPy versions. There the ARIMA MAE was 614.63, and the
-script also printed `Warning: the ARIMA fit on all closes did not converge; its forecasts may be poor.`
+installs older NumPy and SciPy versions. There the crypto ARIMA MAE was 614.63,
+and the equity run also printed `Warning: the ARIMA fit on all closes did not converge; its forecasts may be poor.`
 
 ## Run on historical daily bars
 
@@ -182,7 +184,6 @@ forecasting skill. Try `--holdout 100` on real data.
 
 With pytest installed, a bare `pytest` also runs the same tests.
 
-This script replaces the separate [equity version](https://github.com/0xmrpinheiro/chaos-theory-equity-dynamics).
 For a separate example of event
 streaming rather than historical forecasting, see the [Crypto WebSocket Ingestion Pipeline](https://github.com/0xmrpinheiro/crypto-websocket-ingestion-pipeline).
 
