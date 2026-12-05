@@ -6,6 +6,24 @@ scores it against two simple guesses. It works for crypto and for stocks. A
 **separate logistic map** shows how a tiny change at the start can grow large.
 The map does not enter the price forecast.
 
+> **The equity version moved here.** The old
+> [chaos-theory-equity-dynamics](https://github.com/0xmrpinheiro/chaos-theory-equity-dynamics)
+> repository is replaced by this one. Use `--asset equity` for stocks.
+
+**Supported:** Python 3.11, 3.12, 3.13 and 3.14 on Linux, macOS and Windows. CI tests every one of these.
+
+## What this is and is not
+
+- **It is** a lesson about baselines. Before you trust a forecast, check it against
+  simple guesses such as "tomorrow's price = today's price".
+- **It is** a small script with tests. It runs offline on simulated prices, or on
+  historical daily prices from Yahoo Finance or a CSV file.
+- **It is not** a forecast to trade on. It gives no advice to buy or sell.
+- **It is not** a model of prices made from chaos theory. The logistic map is only an
+  illustration of how a tiny change at the start can grow large. It does not predict
+  prices, and it does not show that prices are chaotic.
+- **It is not** proof that ARIMA works or fails on real markets. A short holdout is noisy.
+
 ![Left: simulated daily closes with the last 20 closes held out, ARIMA one-step forecasts and the previous close. Right: two logistic-map trajectories](docs/crypto-demo.png)
 
 The answer depends on how many closes you score. With the last 20 closes of the
@@ -40,8 +58,11 @@ Measured on 3 December 2026 with Python 3.12 to 3.14, pandas 2.3.3 and statsmode
 
 ## Quick start
 
-Use **Python 3.12, 3.13 or 3.14** (the commands below use 3.12). Installing dependencies requires internet access; the
-synthetic example and tests run locally afterward.
+You need Git, internet access for the first install, and Python 3.11 to 3.14.
+The commands below use Python 3.12. To use another supported version, change
+`3.12` to that version. You do not need to activate the virtual environment:
+each command calls its Python directly. After the install, the sample runs and
+the tests work offline.
 
 ```sh
 git clone https://github.com/0xmrpinheiro/chaos-theory-crypto-dynamics.git
@@ -50,10 +71,13 @@ cd chaos-theory-crypto-dynamics
 
 **macOS / Linux**
 
+On Debian or Ubuntu with the system Python, install `python3.12-venv` first.
+
 ```sh
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python crypto_prediction.py --sample --holdout 20 --plot crypto-demo.png
+.venv/bin/python crypto_prediction.py --asset equity --sample --holdout 20 --plot equity-demo.png
 ```
 
 **Windows PowerShell**
@@ -62,11 +86,34 @@ python3.12 -m venv .venv
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe crypto_prediction.py --sample --holdout 20 --plot crypto-demo.png
+.\.venv\Scripts\python.exe crypto_prediction.py --asset equity --sample --holdout 20 --plot equity-demo.png
 ```
 
-Open `crypto-demo.png` to see the two experiments side by side. Both the input
-prices and the logistic-map values in the offline example are synthetic. Add
-`--asset equity` for a simulated stock instead.
+The first run uses a simulated crypto price. The second uses a simulated stock.
+Open `crypto-demo.png` and `equity-demo.png` to see the charts. Both the prices
+and the logistic-map values in these examples are synthetic.
+
+This is the full output of the crypto run with Python 3.12 on Linux:
+
+```text
+Source: synthetic OHLC sample (not Bitcoin market data)
+Bars: 180 (2024-01-01 to 2024-06-28 UTC)
+Recent ATR (14 bars; simple mean): 839.52 (2.45% of last close)
+ARIMA(1, 1, 1) forecast for 5 daily observations after the last bar:
+  34343.62, 34361.36, 34368.98, 34372.26, 34373.68
+Independent logistic map (unitless, not a price forecast); first five values:
+  0.4100, 0.9434, 0.2082, 0.6430, 0.8953
+One-step holdout: 2024-06-09 to 2024-06-28 (20 closes; model fitted once, before the holdout)
+  ARIMA: MAE=614.84, RMSE=738.06
+  Previous close: MAE=575.69, RMSE=722.75
+  Drift: MAE=571.57, RMSE=719.58
+  MAE ratio, ARIMA / previous close: 1.068 (about 1.00 means no skill over repeating the last close)
+Plot: crypto-demo.png
+```
+
+The last digits can differ a little on other systems. For example, Python 3.11
+installs older NumPy and SciPy versions. There the crypto ARIMA MAE was 614.63,
+and the equity run also printed `Warning: the ARIMA fit on all closes did not converge; its forecasts may be poor.`
 
 ## Run on historical daily bars
 
@@ -135,8 +182,9 @@ forecasting skill. Try `--holdout 100` on real data.
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-This script replaces the separate [equity version](https://github.com/0xmrpinheiro/chaos-theory-equity-dynamics).
+With pytest installed, a bare `pytest` also runs the same tests.
+
 For a separate example of event
 streaming rather than historical forecasting, see the [Crypto WebSocket Ingestion Pipeline](https://github.com/0xmrpinheiro/crypto-websocket-ingestion-pipeline).
 
-Licensed under [GPL-3.0](LICENSE).
+Licensed under the [MIT license](LICENSE).
