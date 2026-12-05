@@ -4,6 +4,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # requirements.txt holds ranges that must keep working on Python 3.11.
+    # Only edit a range when a new release falls outside it, so a release
+    # that needs a newer Python does not raise the minimum for everyone.
+    versioning-strategy: increase-if-necessary
     groups:
       python-dependencies:
         patterns: ['*']
