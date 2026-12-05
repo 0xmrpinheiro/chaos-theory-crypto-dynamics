@@ -12,6 +12,10 @@ The map does not enter the price forecast.
 
 **Supported:** Python 3.11, 3.12, 3.13 and 3.14 on Linux, macOS and Windows. CI tests every one of these.
 
+**Status: complete.** This lesson is finished. It still gets bug fixes and
+dependency updates, but no new features are planned. If something is broken,
+[open an issue](https://github.com/0xmrpinheiro/chaos-theory-crypto-dynamics/issues/new).
+
 ## What this is and is not
 
 - **It is** a lesson about baselines. Before you trust a forecast, check it against
