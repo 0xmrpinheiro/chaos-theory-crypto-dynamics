@@ -187,4 +187,4 @@ With pytest installed, a bare `pytest` also runs the same tests.
 For a separate example of event
 streaming rather than historical forecasting, see the [Crypto WebSocket Ingestion Pipeline](https://github.com/0xmrpinheiro/crypto-websocket-ingestion-pipeline).
 
-Licensed under [GPL-3.0](LICENSE).
+Licensed under the [MIT license](LICENSE).
